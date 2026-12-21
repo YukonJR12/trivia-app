@@ -1,20 +1,221 @@
 @import "tailwindcss";
 
 @theme inline {
-  --color-ink: #000000;
-  --color-paper: #f2efe6;
-  --color-gold: #c9a227;
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --color-ink: #0a0a0b;
+  --color-ivory: #f3ebdd;
+  --color-gold: #c8a662;
+  --color-red: #8e1b22;
+  --color-felt: #121214;
+  --font-display: var(--font-bodoni), "Bodoni MT", Didot, serif;
+  --font-label: var(--font-jost), "Century Gothic", sans-serif;
+  --ease-confident: cubic-bezier(0.22, 0.61, 0.36, 1);
 }
 
 html {
-  background: #000000;
+  background: #0a0a0b;
   color-scheme: dark;
 }
 
 body {
-  background: #000000;
-  color: #f2efe6;
-  font-family: var(--font-geist-sans), system-ui, sans-serif;
+  background: #0a0a0b;
+  color: #f3ebdd;
+  font-family: var(--font-jost), "Century Gothic", sans-serif;
+}
+
+/* ---------- The room: low warm light, drifting smoke, film grain ---------- */
+
+.room {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse 70% 55% at 50% 108%, rgb(200 166 98 / 0.17), transparent 70%),
+    radial-gradient(ellipse 50% 40% at 85% -10%, rgb(243 235 221 / 0.05), transparent 70%),
+    #0a0a0b;
+}
+
+.smoke {
+  position: absolute;
+  width: 90vmax;
+  height: 60vmax;
+  background: radial-gradient(closest-side, rgb(243 235 221 / 0.075), transparent);
+  filter: blur(40px);
+  will-change: transform;
+}
+.smoke-a {
+  left: -30vmax;
+  top: 10%;
+  animation: drift-a 80s ease-in-out infinite alternate;
+}
+.smoke-b {
+  right: -35vmax;
+  top: -15%;
+  opacity: 0.8;
+  animation: drift-b 110s ease-in-out infinite alternate;
+}
+.smoke-c {
+  left: 10vmax;
+  bottom: -30vmax;
+  opacity: 0.7;
+  background: radial-gradient(closest-side, rgb(200 166 98 / 0.07), transparent);
+  animation: drift-b 95s ease-in-out infinite alternate-reverse;
+}
+
+@keyframes drift-a {
+  from {
+    transform: translate3d(0, 0, 0) rotate(0deg) scale(1);
+  }
+  to {
+    transform: translate3d(28vmax, -8vmax, 0) rotate(18deg) scale(1.25);
+  }
+}
+@keyframes drift-b {
+  from {
+    transform: translate3d(0, 0, 0) rotate(0deg) scale(1.1);
+  }
+  to {
+    transform: translate3d(-24vmax, 10vmax, 0) rotate(-14deg) scale(0.9);
+  }
+}
+
+.grain {
+  position: fixed;
+  inset: -100px;
+  z-index: 40;
+  pointer-events: none;
+  opacity: 0.11;
+  mix-blend-mode: overlay;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 0.9 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  animation: grain 0.9s steps(5) infinite;
+}
+@keyframes grain {
+  0% {
+    transform: translate(0, 0);
+  }
+  20% {
+    transform: translate(-40px, 25px);
+  }
+  40% {
+    transform: translate(30px, -45px);
+  }
+  60% {
+    transform: translate(-25px, -30px);
+  }
+  80% {
+    transform: translate(45px, 35px);
+  }
+  100% {
+    transform: translate(0, 0);
+  }
+}
+
+/* ---------- Movement: slow and confident ---------- */
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+/* Same fade under two names, so the wall fades again each time its layout changes. */
+@keyframes wall-in-intro {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes wall-in-quiz {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes deal {
+  from {
+    opacity: 0;
+    transform: translate(46px, -30px) rotate(3deg);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.rise {
+  animation: rise 600ms var(--ease-confident) both;
+}
+.fade {
+  animation: fade 500ms var(--ease-confident) both;
+}
+.deal {
+  animation: deal 480ms var(--ease-confident) both;
+}
+.wall[data-mode="intro"] {
+  animation: wall-in-intro 700ms var(--ease-confident) both;
+}
+.wall[data-mode="quiz"] {
+  animation: wall-in-quiz 700ms var(--ease-confident) both;
+}
+
+/* ---------- Casino chips for the score ---------- */
+
+.chip {
+  position: relative;
+  display: inline-block;
+  width: 1.35rem;
+  height: 1.35rem;
+  border-radius: 9999px;
+  border: 1px solid rgb(200 166 98 / 0.55);
+  background: transparent;
+  transition:
+    background-color 600ms var(--ease-confident),
+    border-color 600ms var(--ease-confident);
+}
+.chip::after {
+  content: "";
+  position: absolute;
+  inset: 3px;
+  border-radius: 9999px;
+  border: 1px dashed rgb(200 166 98 / 0.55);
+  transition: border-color 600ms var(--ease-confident);
+}
+.chip[data-won="true"] {
+  background: #c8a662;
+  border-color: #c8a662;
+}
+.chip[data-won="true"]::after {
+  border-color: #0a0a0b;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-delay: 0s !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+  .smoke,
+  .grain {
+    animation: none !important;
+  }
 }
