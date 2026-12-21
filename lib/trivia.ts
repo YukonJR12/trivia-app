@@ -3,6 +3,8 @@
  * Called from the browser only: the service allows one questions request per 5 seconds per IP.
  */
 
+import { films } from "@/data/films";
+
 const API = "https://opentdb.com";
 /** Gap kept between two questions requests. */
 const SPACING_MS = 5000;
@@ -139,17 +141,34 @@ export function decodeHtml(text: string): string {
   return (doc.body.textContent ?? text).trim();
 }
 
+/** Lower case, letters and digits only, single spaces: "Dr. No" and "dr no" match. */
+function simplify(text: string): string {
+  return ` ${text.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()} `;
+}
+
+const FILM_KEYS = films
+  .map((f) => ({ id: f.id, key: simplify(f.title) }))
+  // Longest titles first, so a question naming two films picks the more specific one.
+  .sort((a, b) => b.key.length - a.key.length);
+
+/** The Bond film named in the question or its right answer, if any. */
+export function findFilm(question: string, correct: string): string | null {
+  const text = simplify(`${question} ${correct}`);
+  return FILM_KEYS.find((f) => text.includes(f.key))?.id ?? null;
+}
+
 function toQuestions(results: OtdbResult[]): Question[] {
   gameCount++;
   return results.map((r, i) => {
     const correct = decodeHtml(r.correct_answer);
     const options = placeAnswers(correct, r.incorrect_answers.map(decodeHtml));
+    const text = decodeHtml(r.question);
     return {
       id: `${gameCount}-${i}`,
-      text: decodeHtml(r.question),
+      text,
       options,
       correct,
-      filmId: null,
+      filmId: findFilm(text, correct),
     };
   });
 }
