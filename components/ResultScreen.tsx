@@ -4,27 +4,38 @@ type ResultScreenProps = {
   onPlayAgain: () => void;
 };
 
-function verdict(score: number, total: number): string {
-  if (score === total) return "A perfect mission.";
-  if (score >= total - 1) return "Very nearly flawless.";
-  if (score >= Math.ceil(total / 2)) return "A respectable debrief.";
-  return "Back to training.";
+function rank(score: number): string {
+  if (score >= 5) return "Double-O status";
+  if (score === 4) return "Senior agent";
+  if (score >= 2) return "Field agent";
+  return "Desk duty";
 }
 
 export function ResultScreen({ score, total, onPlayAgain }: ResultScreenProps) {
   return (
-    <section aria-labelledby="result-heading" className="flex flex-col items-start gap-6">
-      <p className="font-mono text-xs tracking-widest text-paper/60 uppercase">Final score</p>
-      <h2 id="result-heading" data-testid="final-score" className="text-6xl font-semibold tracking-tight sm:text-8xl">
-        <span className="text-gold">{score}</span>
-        <span className="text-paper/50"> out of {total}</span>
+    <section aria-labelledby="result-heading" className="rise flex flex-col items-start gap-5 sm:gap-7">
+      <p className="font-label text-xs tracking-[0.25em] text-ivory/80 uppercase sm:text-sm">Debrief</p>
+      <h2
+        id="result-heading"
+        data-testid="final-score"
+        className="flex items-baseline gap-4 font-display leading-none"
+      >
+        <span className="text-[7rem] font-medium text-gold sm:text-[11rem]">{score}</span>{" "}
+        <span className="text-2xl text-ivory/80 italic sm:text-4xl">out of {total}</span>
       </h2>
-      <p className="text-lg text-paper/80">{verdict(score, total)}</p>
+      <div className="flex items-center gap-4">
+        {/* One of the few red details: the seal beside the rank. */}
+        <span aria-hidden="true" className="block h-3 w-3 rotate-45 bg-red" />
+        <p className="font-label text-xs tracking-[0.25em] text-ivory/80 uppercase">Rank</p>
+        <p data-testid="rank" className="font-display text-3xl italic sm:text-4xl">
+          {rank(score)}
+        </p>
+      </div>
       <button
         type="button"
         autoFocus
         onClick={onPlayAgain}
-        className="cursor-pointer rounded-sm bg-gold px-6 py-3 text-sm font-semibold tracking-widest text-ink uppercase transition-opacity hover:opacity-85 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-paper"
+        className="mt-2 cursor-pointer bg-gold px-7 py-3.5 text-sm font-semibold tracking-[0.2em] text-ink uppercase transition-colors duration-500 ease-confident hover:bg-ivory focus-visible:outline-2 focus-visible:outline-offset-3 focus-visible:outline-ivory"
       >
         Play again
       </button>

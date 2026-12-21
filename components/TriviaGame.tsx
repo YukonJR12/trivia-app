@@ -1,17 +1,18 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useEffect, useReducer } from "react";
-import type { FilmWithPoster } from "@/lib/tmdb";
-import { GalleryBoundary } from "./GalleryBoundary";
+import { useReducer } from "react";
+import type { Film } from "@/data/films";
 import { questions } from "@/data/questions";
 import type { AnswerState } from "./AnswerButton";
+import { GalleryBoundary } from "./GalleryBoundary";
+import { IntroScreen } from "./IntroScreen";
 import { QuestionCard } from "./QuestionCard";
 import { ResultScreen } from "./ResultScreen";
 import { ScoreBoard } from "./ScoreBoard";
 
 type GameState = {
-  /** For each question, the shuffled order of its option indexes. `null` until the browser has shuffled. */
+  /** For each question, the shuffled order of its option indexes. `null` until the mission is accepted. */
   orders: number[][] | null;
   index: number;
   /** Index into the current question's `options` of the picked answer. */
@@ -33,13 +34,31 @@ const initialState: GameState = {
   finished: false,
 };
 
-function shuffledOrders(): number[][] {
-  return questions.map((q) => {
+/** Where the right answer sits in a shuffled order. */
+function correctPosition(questionIndex: number, order: number[]): number {
+  const q = questions[questionIndex];
+  return order.indexOf(q.options.indexOf(q.correct));
+}
+
+/**
+ * A fresh shuffle for every question. The right answer never lands in the same
+ * position twice in a row, including across "Play again".
+ */
+function shuffledOrders(previousPosition = -1): number[][] {
+  let last = previousPosition;
+  return questions.map((q, qi) => {
     const order = q.options.map((_, i) => i);
     for (let i = order.length - 1; i > 0; i--) {
       const j = Math.floor(Math.random() * (i + 1));
       [order[i], order[j]] = [order[j], order[i]];
     }
+    let pos = correctPosition(qi, order);
+    if (pos === last) {
+      const other = (pos + 1 + Math.floor(Math.random() * (order.length - 1))) % order.length;
+      [order[pos], order[other]] = [order[other], order[pos]];
+      pos = other;
+    }
+    last = pos;
     return order;
   });
 }
@@ -71,19 +90,15 @@ function reducer(state: GameState, action: GameAction): GameState {
 const PosterGallery3D = dynamic(() => import("./PosterGallery3D"), { ssr: false });
 
 type TriviaGameProps = {
-  /** All films for the wall, with poster URLs where the server found them. */
-  films: FilmWithPoster[];
+  /** All films for the poster wall. */
+  films: Film[];
 };
 
 export function TriviaGame({ films }: TriviaGameProps) {
   const [state, dispatch] = useReducer(reducer, initialState);
   const question = questions[state.index];
   const total = questions.length;
-
-  // Shuffle after hydration: the server and first client render match (no answers shown yet).
-  useEffect(() => {
-    dispatch({ type: "start", orders: shuffledOrders() });
-  }, []);
+  const started = state.orders !== null;
 
   // The wall only learns the film once the question is answered, so it can never give the answer away.
   const focusFilmId = !state.finished && state.selected !== null ? question.filmId : null;
@@ -98,63 +113,74 @@ export function TriviaGame({ films }: TriviaGameProps) {
     return "disabled";
   };
 
+  const start = () => {
+    const lastOrder = state.orders?.[total - 1];
+    const previous = lastOrder ? correctPosition(total - 1, lastOrder) : -1;
+    dispatch({ type: "start", orders: shuffledOrders(previous) });
+  };
+
   return (
-    <div className="flex flex-col gap-8">
-      <div className="fixed inset-0 -z-20">
+    <>
+      {/*
+        The wall has its own space and is never behind the quiz:
+        the whole screen on the opening, then the right half on wide screens
+        or a single row along the top on smaller ones.
+      */}
+      <div
+        data-mode={started ? "quiz" : "intro"}
+        className={`wall fixed z-0 ${
+          started
+            ? "inset-x-0 top-0 h-[24svh] [mask-image:linear-gradient(to_bottom,black_72%,transparent)] lg:[mask-image:none] lg:inset-y-0 lg:right-0 lg:left-1/2 lg:h-auto lg:border-l lg:border-gold/25"
+            : "inset-0"
+        }`}
+      >
         <GalleryBoundary>
-          <PosterGallery3D films={films} focusFilmId={focusFilmId} />
+          <PosterGallery3D films={films} focusFilmId={focusFilmId} mode={started ? "quiz" : "intro"} />
         </GalleryBoundary>
       </div>
-      {/* Scrim: keeps the quiz text readable over the posters. */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none fixed inset-0 -z-10 bg-linear-to-t from-black from-45% via-black/80 via-60% to-transparent to-75% lg:bg-linear-to-r lg:from-black lg:from-20% lg:via-black/75 lg:via-45% lg:to-transparent lg:to-70%"
-      />
-      <ScoreBoard
-        score={state.score}
-        questionNumber={state.finished ? total : state.index + 1}
-        total={total}
-      />
 
-      {state.finished ? (
-        <ResultScreen
-          score={state.score}
-          total={total}
-          onPlayAgain={() => dispatch({ type: "start", orders: shuffledOrders() })}
-        />
-      ) : order ? (
-        <QuestionCard
-          key={question.id}
-          question={question.text}
-          options={order.map((optionIndex) => ({
-            label: question.options[optionIndex],
-            state: optionState(optionIndex),
-          }))}
-          result={
-            answered
-              ? question.options[state.selected!] === question.correct
-                ? "correct"
-                : "wrong"
-              : null
-          }
-          correctAnswer={question.correct}
-          isLast={state.index === total - 1}
-          onSelect={(i) => dispatch({ type: "answer", option: order[i] })}
-          onNext={() => dispatch({ type: "next" })}
-        />
+      {!started || !order ? (
+        <IntroScreen onAccept={start} />
       ) : (
-        <div aria-busy="true" className="flex flex-col gap-6">
-          <h2 className="text-2xl leading-tight font-semibold tracking-tight text-balance sm:text-4xl">
-            {question.text}
-          </h2>
-          <div className="flex flex-col gap-2.5">
-            {question.options.map((_, i) => (
-              <div key={i} className="min-h-13 rounded-sm border border-paper/10" />
-            ))}
+        <main className="pointer-events-none relative z-10 flex flex-1 flex-col pt-[24svh] lg:w-1/2 lg:pt-0">
+          <div className="pointer-events-auto flex flex-1 flex-col gap-4 px-5 pt-4 pb-6 sm:gap-6 sm:px-10 sm:pt-8 lg:justify-center lg:px-[6vw] lg:py-10">
+            <h1 className="flex items-center gap-3 font-display text-lg text-gold italic sm:text-xl">
+              <span aria-hidden="true" className="block h-2 w-2 rotate-45 bg-red" />
+              Licence to Quiz
+            </h1>
+
+            <ScoreBoard
+              score={state.score}
+              questionNumber={state.finished ? total : state.index + 1}
+              total={total}
+            />
+
+            {state.finished ? (
+              <ResultScreen score={state.score} total={total} onPlayAgain={start} />
+            ) : (
+              <QuestionCard
+                key={question.id}
+                question={question.text}
+                options={order.map((optionIndex) => ({
+                  label: question.options[optionIndex],
+                  state: optionState(optionIndex),
+                }))}
+                result={
+                  answered
+                    ? question.options[state.selected!] === question.correct
+                      ? "correct"
+                      : "wrong"
+                    : null
+                }
+                correctAnswer={question.correct}
+                isLast={state.index === total - 1}
+                onSelect={(i) => dispatch({ type: "answer", option: order[i] })}
+                onNext={() => dispatch({ type: "next" })}
+              />
+            )}
           </div>
-          <div className="min-h-12" />
-        </div>
+        </main>
       )}
-    </div>
+    </>
   );
 }
