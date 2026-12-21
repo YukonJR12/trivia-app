@@ -40,7 +40,7 @@ export function QuestionCard({
       {/* The cards are dealt one after another, all down within a second. */}
       <ul className="grid gap-2 sm:grid-cols-2 sm:gap-3">
         {options.map((option, i) => (
-          <li key={option.label}>
+          <li key={`${i}-${option.label}`}>
             <AnswerButton
               label={option.label}
               marker={markers[i] ?? ""}

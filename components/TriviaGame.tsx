@@ -1,9 +1,9 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useReducer } from "react";
+import { useEffect, useReducer, useRef } from "react";
 import type { Film } from "@/data/films";
-import { questions } from "@/data/questions";
+import { loadQuestions, type Question } from "@/lib/trivia";
 import type { AnswerState } from "./AnswerButton";
 import { GalleryBoundary } from "./GalleryBoundary";
 import { IntroScreen } from "./IntroScreen";
@@ -11,66 +11,46 @@ import { QuestionCard } from "./QuestionCard";
 import { ResultScreen } from "./ResultScreen";
 import { ScoreBoard } from "./ScoreBoard";
 
+/** One status at a time, so two screens can never show together. */
+type Status = "intro" | "loading" | "failed" | "playing" | "finished";
+
 type GameState = {
-  /** For each question, the shuffled order of its option indexes. `null` until the mission is accepted. */
-  orders: number[][] | null;
+  status: Status;
+  questions: Question[];
   index: number;
-  /** Index into the current question's `options` of the picked answer. */
+  /** Shown position of the picked answer. */
   selected: number | null;
   score: number;
-  finished: boolean;
 };
 
 type GameAction =
-  | { type: "start"; orders: number[][] }
+  | { type: "load" }
+  | { type: "loaded"; questions: Question[] }
+  | { type: "failed" }
   | { type: "answer"; option: number }
   | { type: "next" };
 
 const initialState: GameState = {
-  orders: null,
+  status: "intro",
+  questions: [],
   index: 0,
   selected: null,
   score: 0,
-  finished: false,
 };
-
-/** Where the right answer sits in a shuffled order. */
-function correctPosition(questionIndex: number, order: number[]): number {
-  const q = questions[questionIndex];
-  return order.indexOf(q.options.indexOf(q.correct));
-}
-
-/**
- * A fresh shuffle for every question. The right answer never lands in the same
- * position twice in a row, including across "Play again".
- */
-function shuffledOrders(previousPosition = -1): number[][] {
-  let last = previousPosition;
-  return questions.map((q, qi) => {
-    const order = q.options.map((_, i) => i);
-    for (let i = order.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [order[i], order[j]] = [order[j], order[i]];
-    }
-    let pos = correctPosition(qi, order);
-    if (pos === last) {
-      const other = (pos + 1 + Math.floor(Math.random() * (order.length - 1))) % order.length;
-      [order[pos], order[other]] = [order[other], order[pos]];
-      pos = other;
-    }
-    last = pos;
-    return order;
-  });
-}
 
 function reducer(state: GameState, action: GameAction): GameState {
   switch (action.type) {
-    case "start":
-      return { ...initialState, orders: action.orders };
+    case "load":
+      // Old questions are dropped at once, never shown behind the next load.
+      return { ...initialState, status: "loading" };
+    case "loaded":
+      return { ...initialState, status: "playing", questions: action.questions };
+    case "failed":
+      return { ...initialState, status: "failed" };
     case "answer": {
       // Ignore everything after the first click on a question, so it can never score twice.
-      if (!state.orders || state.finished || state.selected !== null) return state;
-      const question = questions[state.index];
+      if (state.status !== "playing" || state.selected !== null) return state;
+      const question = state.questions[state.index];
       const isCorrect = question.options[action.option] === question.correct;
       return {
         ...state,
@@ -79,8 +59,8 @@ function reducer(state: GameState, action: GameAction): GameState {
       };
     }
     case "next": {
-      if (state.selected === null) return state;
-      if (state.index + 1 >= questions.length) return { ...state, finished: true };
+      if (state.status !== "playing" || state.selected === null) return state;
+      if (state.index + 1 >= state.questions.length) return { ...state, status: "finished" };
       return { ...state, index: state.index + 1, selected: null };
     }
   }
@@ -96,27 +76,45 @@ type TriviaGameProps = {
 
 export function TriviaGame({ films }: TriviaGameProps) {
   const [state, dispatch] = useReducer(reducer, initialState);
-  const question = questions[state.index];
-  const total = questions.length;
-  const started = state.orders !== null;
+  const request = useRef<AbortController | null>(null);
 
-  // The wall only learns the film once the question is answered, so it can never give the answer away.
-  const focusFilmId = !state.finished && state.selected !== null ? question.filmId : null;
+  // Stop any request still running when the player leaves the page.
+  useEffect(() => () => request.current?.abort(), []);
 
-  const order = state.orders?.[state.index] ?? null;
+  const { status, questions } = state;
+  const question = questions[state.index] ?? null;
+  const total = questions.length || 5;
+  const started = status !== "intro";
   const answered = state.selected !== null;
 
+  // The wall only learns the film once the question is answered, so it can never give the answer away.
+  const focusFilmId = status === "playing" && answered ? (question?.filmId ?? null) : null;
+
+  /**
+   * Starts a game: one questions request per press. It runs from the click itself,
+   * not from an effect, so React Strict Mode cannot send it twice.
+   */
+  const start = async () => {
+    if (request.current) return;
+    const controller = new AbortController();
+    request.current = controller;
+    dispatch({ type: "load" });
+    try {
+      const result = await loadQuestions(controller.signal);
+      if (result.kind === "ok") dispatch({ type: "loaded", questions: result.questions });
+      else dispatch({ type: "failed" });
+    } catch {
+      // Cancelled because the page is closing: nothing to show.
+    } finally {
+      if (request.current === controller) request.current = null;
+    }
+  };
+
   const optionState = (optionIndex: number): AnswerState => {
-    if (!answered) return "idle";
+    if (!question || !answered) return "idle";
     if (question.options[optionIndex] === question.correct) return "correct";
     if (optionIndex === state.selected) return "wrong";
     return "disabled";
-  };
-
-  const start = () => {
-    const lastOrder = state.orders?.[total - 1];
-    const previous = lastOrder ? correctPosition(total - 1, lastOrder) : -1;
-    dispatch({ type: "start", orders: shuffledOrders(previous) });
   };
 
   return (
@@ -139,7 +137,7 @@ export function TriviaGame({ films }: TriviaGameProps) {
         </GalleryBoundary>
       </div>
 
-      {!started || !order ? (
+      {!started ? (
         <IntroScreen onAccept={start} />
       ) : (
         <main className="pointer-events-none relative z-10 flex flex-1 flex-col pt-[24svh] lg:w-1/2 lg:pt-0">
@@ -149,22 +147,34 @@ export function TriviaGame({ films }: TriviaGameProps) {
               Licence to Quiz
             </h1>
 
-            <ScoreBoard
-              score={state.score}
-              questionNumber={state.finished ? total : state.index + 1}
-              total={total}
-            />
+            {status === "loading" && <p className="text-ivory/80">Loading questions…</p>}
 
-            {state.finished ? (
+            {status === "failed" && (
+              <p className="text-ivory/80">
+                The questions could not be loaded.{" "}
+                <button type="button" onClick={start} className="cursor-pointer text-gold underline">
+                  Try again
+                </button>
+              </p>
+            )}
+
+            {(status === "playing" || status === "finished") && question && (
+              <ScoreBoard
+                score={state.score}
+                questionNumber={status === "finished" ? total : state.index + 1}
+                total={total}
+              />
+            )}
+
+            {status === "finished" && (
               <ResultScreen score={state.score} total={total} onPlayAgain={start} />
-            ) : (
+            )}
+
+            {status === "playing" && question && (
               <QuestionCard
                 key={question.id}
                 question={question.text}
-                options={order.map((optionIndex) => ({
-                  label: question.options[optionIndex],
-                  state: optionState(optionIndex),
-                }))}
+                options={question.options.map((label, i) => ({ label, state: optionState(i) }))}
                 result={
                   answered
                     ? question.options[state.selected!] === question.correct
@@ -174,7 +184,7 @@ export function TriviaGame({ films }: TriviaGameProps) {
                 }
                 correctAnswer={question.correct}
                 isLast={state.index === total - 1}
-                onSelect={(i) => dispatch({ type: "answer", option: order[i] })}
+                onSelect={(i) => dispatch({ type: "answer", option: i })}
                 onNext={() => dispatch({ type: "next" })}
               />
             )}

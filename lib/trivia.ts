@@ -1,0 +1,168 @@
+/**
+ * Live questions from Open Trivia DB (https://opentdb.com).
+ * Called from the browser only: the service allows one questions request per 5 seconds per IP.
+ */
+
+const API = "https://opentdb.com";
+/** Gap kept between two questions requests. */
+const SPACING_MS = 5000;
+
+/** The question shape the components use. */
+export type Question = {
+  id: string;
+  text: string;
+  /** All four answers, already in the order they are shown. */
+  options: string[];
+  /** The right answer. One of `options`. */
+  correct: string;
+  /** The Bond film the wall brings to the front once answered, if the question names one. */
+  filmId: string | null;
+};
+
+/** One result as Open Trivia DB sends it. Text is HTML-encoded. */
+type OtdbResult = {
+  type: string;
+  difficulty: string;
+  category: string;
+  question: string;
+  correct_answer: string;
+  incorrect_answers: string[];
+};
+
+type OtdbResponse = {
+  /** 0 success, 1 not enough questions, 2 bad request, 3 token not found, 4 token used up, 5 too many requests. */
+  response_code: number;
+  results: OtdbResult[];
+};
+
+type TokenResponse = { response_code: number; token?: string };
+
+export type LoadResult = { kind: "ok"; questions: Question[] } | { kind: "failed" };
+
+let token: string | null = null;
+let tokenRequest: Promise<string> | null = null;
+let lastQuestionsRequestAt = 0;
+let gameCount = 0;
+
+function wait(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) return reject(signal.reason);
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(signal.reason);
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+async function getJson<T>(url: string, signal: AbortSignal): Promise<T> {
+  const res = await fetch(url, { signal, cache: "no-store" });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return (await res.json()) as T;
+}
+
+/** One session token per visit, so a visit never sees the same question twice. */
+function sessionToken(signal: AbortSignal): Promise<string> {
+  if (token) return Promise.resolve(token);
+  tokenRequest ??= getJson<TokenResponse>(`${API}/api_token.php?command=request`, signal)
+    .then((data) => {
+      if (data.response_code !== 0 || !data.token) throw new Error("No token");
+      token = data.token;
+      return data.token;
+    })
+    .finally(() => {
+      tokenRequest = null;
+    });
+  return tokenRequest;
+}
+
+async function resetToken(signal: AbortSignal): Promise<void> {
+  if (!token) return;
+  const data = await getJson<TokenResponse>(
+    `${API}/api_token.php?command=reset&token=${encodeURIComponent(token)}`,
+    signal,
+  );
+  if (data.response_code !== 0) token = null;
+}
+
+async function requestQuestions(amount: number, category: number, signal: AbortSignal) {
+  const t = await sessionToken(signal);
+  const gap = lastQuestionsRequestAt + SPACING_MS - Date.now();
+  if (gap > 0) await wait(gap, signal);
+  lastQuestionsRequestAt = Date.now();
+  const url =
+    `${API}/api.php?amount=${amount}&category=${category}&type=multiple` +
+    `&token=${encodeURIComponent(t)}`;
+  return getJson<OtdbResponse>(url, signal);
+}
+
+function shuffle<T>(items: T[]): T[] {
+  const out = [...items];
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out;
+}
+
+function toQuestions(results: OtdbResult[]): Question[] {
+  gameCount++;
+  return results.map((r, i) => {
+    const options = shuffle([r.correct_answer, ...r.incorrect_answers]);
+    return {
+      id: `${gameCount}-${i}`,
+      text: r.question,
+      options,
+      correct: r.correct_answer,
+      filmId: null,
+    };
+  });
+}
+
+function isValid(data: unknown): data is OtdbResponse {
+  const d = data as OtdbResponse;
+  return (
+    typeof d === "object" &&
+    d !== null &&
+    typeof d.response_code === "number" &&
+    Array.isArray(d.results) &&
+    d.results.every(
+      (r) =>
+        typeof r.question === "string" &&
+        typeof r.correct_answer === "string" &&
+        Array.isArray(r.incorrect_answers) &&
+        r.incorrect_answers.length === 3,
+    )
+  );
+}
+
+/** Fetches a fresh set of questions for one game. */
+export async function loadQuestions(signal: AbortSignal): Promise<LoadResult> {
+  try {
+    // A missing or used-up token is fixed and asked again, at most twice.
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const data = await requestQuestions(5, 11, signal);
+      if (!isValid(data)) return { kind: "failed" };
+      if (data.response_code === 0 && data.results.length > 0) {
+        return { kind: "ok", questions: toQuestions(data.results) };
+      }
+      if (data.response_code === 3) {
+        token = null;
+        continue;
+      }
+      if (data.response_code === 4) {
+        await resetToken(signal);
+        continue;
+      }
+      return { kind: "failed" };
+    }
+    return { kind: "failed" };
+  } catch (error) {
+    if (signal.aborted) throw error;
+    return { kind: "failed" };
+  }
+}
