@@ -4,18 +4,23 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { PerformanceMonitor } from "@react-three/drei";
 import { MathUtils, type Group, type PerspectiveCamera } from "three";
-import type { FilmWithPoster } from "@/lib/tmdb";
-import { PosterCard3D } from "./PosterCard3D";
+import type { Film } from "@/data/films";
+import type { PosterFonts } from "@/lib/posterArt";
+import { POSTER_HEIGHT, PosterCard3D } from "./PosterCard3D";
+
+type GalleryMode = "intro" | "quiz";
 
 type PosterGallery3DProps = {
-  films: FilmWithPoster[];
+  films: Film[];
   /** Film to rotate to the front, or `null` to keep drifting. */
   focusFilmId: string | null;
+  /** "intro": posters sweep past under a moving spotlight. "quiz": a calm wall with the front poster lit. */
+  mode: GalleryMode;
 };
 
 const RADIUS = 11;
 const CAMERA_Z = 5;
-const SPIN = 0.035; // radians per second
+const DISTANCE = RADIUS + CAMERA_Z; // camera to the front poster
 const TAU = Math.PI * 2;
 
 function webglAvailable(): boolean {
@@ -41,43 +46,77 @@ function usePrefersReducedMotion(): boolean {
   );
 }
 
-/** Moves the centre of the view out from under the quiz: right on wide screens, up on narrow ones. */
-function Framing() {
+/** The posters are drawn with the page's own fonts, so wait until those are ready. */
+function usePosterFonts(): PosterFonts | null {
+  const [fonts, setFonts] = useState<PosterFonts | null>(null);
+  useEffect(() => {
+    let alive = true;
+    const css = getComputedStyle(document.documentElement);
+    const display = css.getPropertyValue("--font-bodoni").trim() || "Didot, serif";
+    const label = css.getPropertyValue("--font-jost").trim() || "sans-serif";
+    const ready = Promise.all([
+      document.fonts.load(`700 80px ${display}`),
+      document.fonts.load(`italic 500 46px ${display}`),
+      document.fonts.load(`500 19px ${label}`),
+    ]).catch(() => undefined);
+    const timeout = new Promise((resolve) => setTimeout(resolve, 2500));
+    Promise.race([ready, timeout]).then(() => {
+      if (alive) setFonts({ display, label });
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
+  return fonts;
+}
+
+/** Sizes the view so a poster fills a set share of the space, whatever its shape. */
+function Framing({ mode }: { mode: GalleryMode }) {
   const size = useThree((s) => s.size);
   const get = useThree((s) => s.get);
   useEffect(() => {
     const { camera, invalidate } = get();
     const cam = camera as PerspectiveCamera;
-    const wide = size.width >= 1024;
-    cam.fov = wide ? 38 : size.width < size.height ? 58 : 44;
-    cam.setViewOffset(
-      size.width,
-      size.height,
-      wide ? -size.width * 0.2 : 0,
-      wide ? 0 : size.height * 0.33,
-      size.width,
-      size.height,
-    );
+    const aspect = size.width / size.height;
+    const share = mode === "intro" ? 0.46 : 0.56; // poster height as a share of the view
+    const minWidth = mode === "intro" ? 0 : 5.4; // room for the front poster and part of its neighbours
+    const viewHeight = Math.max(POSTER_HEIGHT / share, minWidth / aspect);
+    cam.fov = MathUtils.radToDeg(2 * Math.atan(viewHeight / 2 / DISTANCE));
+    // Sit a little low in quiz mode, so the posters ride high and leave room for the reflection.
+    cam.position.y = mode === "intro" ? 0 : -viewHeight * 0.07;
+    cam.clearViewOffset();
     cam.updateProjectionMatrix();
     invalidate();
-  }, [size, get]);
+  }, [size, mode, get]);
   return null;
 }
 
-function Wall({ films, focusFilmId, reducedMotion }: PosterGallery3DProps & { reducedMotion: boolean }) {
+type WallProps = PosterGallery3DProps & { fonts: PosterFonts; reducedMotion: boolean };
+
+function Wall({ films, focusFilmId, mode, fonts, reducedMotion }: WallProps) {
   const wall = useRef<Group>(null);
+  const spot = useRef(0);
   const invalidate = useThree((s) => s.invalidate);
   const step = TAU / films.length;
   const focusIndex = focusFilmId ? films.findIndex((f) => f.id === focusFilmId) : -1;
 
-  useEffect(() => invalidate(), [focusIndex, reducedMotion, invalidate]);
+  useEffect(() => invalidate(), [focusIndex, mode, reducedMotion, invalidate]);
 
-  useFrame((_, delta) => {
+  useFrame(({ clock }, delta) => {
     const g = wall.current;
     if (!g) return;
     const d = Math.min(delta, 0.1);
+
+    // The spotlight wanders on the opening screen, and rests on the front poster in the quiz.
+    spot.current =
+      mode === "intro" && !reducedMotion
+        ? 0.42 * Math.sin(clock.elapsedTime * 0.45)
+        : reducedMotion
+          ? 0
+          : MathUtils.damp(spot.current, 0, 3, d);
+
     if (focusIndex < 0) {
-      if (!reducedMotion) g.rotation.y += SPIN * d;
+      if (!reducedMotion) g.rotation.y += (mode === "intro" ? 0.11 : 0.03) * d;
       return;
     }
     // Nearest full-turn equivalent of the target, so the wall takes the short way round.
@@ -89,20 +128,21 @@ function Wall({ films, focusFilmId, reducedMotion }: PosterGallery3DProps & { re
 
   return (
     // Starts half a turn away from the first film, between two posters.
-    <group ref={wall} rotation-y={Math.PI}>
+    <group ref={wall} rotation-y={Math.PI + step / 2}>
       {films.map((film, i) => {
         const angle = i * step;
         return (
           <PosterCard3D
             key={film.id}
-            title={film.title}
-            year={film.year}
-            label={`${String(i + 1).padStart(2, "0")} / ${films.length}`}
-            posterUrl={film.posterUrl}
+            film={film}
+            index={i}
+            total={films.length}
+            fonts={fonts}
             position={[RADIUS * Math.sin(angle), 0, -RADIUS * Math.cos(angle)]}
             rotationY={-angle}
             focused={i === focusIndex}
             reducedMotion={reducedMotion}
+            spot={spot}
           />
         );
       })}
@@ -110,34 +150,42 @@ function Wall({ films, focusFilmId, reducedMotion }: PosterGallery3DProps & { re
   );
 }
 
-export default function PosterGallery3D({ films, focusFilmId }: PosterGallery3DProps) {
+export default function PosterGallery3D({ films, focusFilmId, mode }: PosterGallery3DProps) {
   const [supported] = useState(webglAvailable);
-  const [eventSource] = useState(() => document.body);
-  const [dpr, setDpr] = useState(1.5);
+  const [dpr, setDpr] = useState(1.75);
   const reducedMotion = usePrefersReducedMotion();
+  const fonts = usePosterFonts();
 
-  if (!supported) return null;
+  if (!supported || !fonts) return null;
 
   return (
     <Canvas
       aria-hidden="true"
-      className="!fixed inset-0"
-      style={{ position: "fixed" }}
       dpr={[1, dpr]}
-      camera={{ fov: 38, position: [0, 0, CAMERA_Z], near: 0.1, far: 60 }}
+      camera={{ fov: 24, position: [0, 0, CAMERA_Z], near: 0.1, far: 60 }}
       frameloop={reducedMotion ? "demand" : "always"}
-      gl={{ antialias: true, powerPreference: "high-performance" }}
-      eventSource={eventSource}
-      eventPrefix="client"
+      gl={{ antialias: true, alpha: true, powerPreference: "high-performance" }}
     >
-      <color attach="background" args={["#000000"]} />
-      <ambientLight intensity={0.7} />
-      <hemisphereLight args={["#fff4d6", "#0a0a0a", 0.6]} />
-      <pointLight position={[0, 3, 2]} intensity={1.6} decay={0} color="#ffe9b8" />
-      <directionalLight position={[-4, 5, 8]} intensity={0.5} />
-      <Framing />
+      {/* The page's own dark room shows through; these lights only catch the metal frames. */}
+      <ambientLight intensity={0.5} />
+      <spotLight
+        position={[0, 7, 3]}
+        angle={0.5}
+        penumbra={1}
+        intensity={3}
+        decay={0}
+        color="#ffdca3"
+      />
+      <directionalLight position={[-4, 3, 8]} intensity={0.6} color="#ffe9c4" />
+      <Framing mode={mode} />
       <PerformanceMonitor onDecline={() => setDpr(1)} />
-      <Wall films={films} focusFilmId={focusFilmId} reducedMotion={reducedMotion} />
+      <Wall
+        films={films}
+        focusFilmId={focusFilmId}
+        mode={mode}
+        fonts={fonts}
+        reducedMotion={reducedMotion}
+      />
     </Canvas>
   );
 }
