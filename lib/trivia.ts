@@ -109,15 +109,30 @@ function shuffle<T>(items: T[]): T[] {
   return out;
 }
 
+let decoder: DOMParser | null = null;
+
+/**
+ * Turns HTML codes such as &quot; &#039; &amp; &eacute; into plain text.
+ * The browser's parser reads the codes only: no markup is ever put on the page,
+ * and the result is shown as ordinary React text.
+ */
+export function decodeHtml(text: string): string {
+  if (!text.includes("&")) return text.trim();
+  decoder ??= new DOMParser();
+  const doc = decoder.parseFromString(`<!doctype html><body>${text}`, "text/html");
+  return (doc.body.textContent ?? text).trim();
+}
+
 function toQuestions(results: OtdbResult[]): Question[] {
   gameCount++;
   return results.map((r, i) => {
-    const options = shuffle([r.correct_answer, ...r.incorrect_answers]);
+    const correct = decodeHtml(r.correct_answer);
+    const options = shuffle([correct, ...r.incorrect_answers.map(decodeHtml)]);
     return {
       id: `${gameCount}-${i}`,
-      text: r.question,
+      text: decodeHtml(r.question),
       options,
-      correct: r.correct_answer,
+      correct,
       filmId: null,
     };
   });
