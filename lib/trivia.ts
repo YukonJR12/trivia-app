@@ -43,6 +43,8 @@ let token: string | null = null;
 let tokenRequest: Promise<string> | null = null;
 let lastQuestionsRequestAt = 0;
 let gameCount = 0;
+/** Where the last right answer was shown, across games, so it never repeats in a row. */
+let lastCorrectPosition = -1;
 
 function wait(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -109,6 +111,20 @@ function shuffle<T>(items: T[]): T[] {
   return out;
 }
 
+/**
+ * Shuffles the three wrong answers and puts the right one at a random position
+ * that differs from the previous question's. Done once per question, so the
+ * buttons never move after a tap.
+ */
+function placeAnswers(correct: string, wrong: string[]): string[] {
+  const choices = [0, 1, 2, 3].filter((p) => p !== lastCorrectPosition);
+  const position = choices[Math.floor(Math.random() * choices.length)];
+  lastCorrectPosition = position;
+  const options = shuffle(wrong);
+  options.splice(position, 0, correct);
+  return options;
+}
+
 let decoder: DOMParser | null = null;
 
 /**
@@ -127,7 +143,7 @@ function toQuestions(results: OtdbResult[]): Question[] {
   gameCount++;
   return results.map((r, i) => {
     const correct = decodeHtml(r.correct_answer);
-    const options = shuffle([correct, ...r.incorrect_answers.map(decodeHtml)]);
+    const options = placeAnswers(correct, r.incorrect_answers.map(decodeHtml));
     return {
       id: `${gameCount}-${i}`,
       text: decodeHtml(r.question),
