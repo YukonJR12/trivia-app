@@ -263,6 +263,8 @@ export function TriviaGame({ films }: TriviaGameProps) {
               <QuestionCard
                 key={question.id}
                 question={question.text}
+                category={question.category}
+                difficulty={question.difficulty}
                 options={question.options.map((label, i) => ({ label, state: optionState(i) }))}
                 result={
                   answered

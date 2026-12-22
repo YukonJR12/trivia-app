@@ -57,6 +57,9 @@ export type Question = {
   text: string;
   /** All four answers, already in the order they are shown. */
   options: string[];
+  /** The category and difficulty the service gave this question, as plain text. */
+  category: string;
+  difficulty: string;
   /** The right answer. One of `options`. */
   correct: string;
   /** The Bond film the wall brings to the front once answered, if the question names one. */
@@ -235,6 +238,8 @@ function toQuestions(results: OtdbResult[]): Question[] {
     return {
       id: `${gameCount}-${i}`,
       text,
+      category: decodeHtml(r.category ?? ""),
+      difficulty: decodeHtml(r.difficulty ?? ""),
       options,
       correct,
       filmId: findFilm(text, correct),

@@ -7,6 +7,9 @@ export type QuestionOption = {
 
 type QuestionCardProps = {
   question: string;
+  /** The question's own category and difficulty, as the service sent them. */
+  category: string;
+  difficulty: string;
   options: QuestionOption[];
   /** `null` until the question has been answered. */
   result: "correct" | "wrong" | null;
@@ -21,6 +24,8 @@ const markers = ["A", "B", "C", "D"];
 
 export function QuestionCard({
   question,
+  category,
+  difficulty,
   options,
   result,
   correctAnswer,
@@ -30,12 +35,27 @@ export function QuestionCard({
 }: QuestionCardProps) {
   return (
     <section aria-labelledby="question-text" className="flex flex-col gap-4 sm:gap-6">
-      <h2
-        id="question-text"
-        className="fade font-display text-[1.6rem] leading-[1.15] font-medium text-balance sm:text-4xl lg:text-[2.4rem]"
-      >
-        {question}
-      </h2>
+      <div className="fade -mb-1 flex flex-col gap-2 sm:-mb-2">
+        <p
+          id="question-labels"
+          className="flex flex-wrap items-center gap-x-3 gap-y-1 font-label text-xs tracking-[0.22em] text-gold uppercase"
+        >
+          <span>{category}</span>
+          {difficulty && (
+            <>
+              <span aria-hidden="true" className="block h-1.5 w-1.5 rotate-45 bg-gold/70" />
+              <span className="sr-only">, </span>
+              <span>{difficulty}</span>
+            </>
+          )}
+        </p>
+        <h2
+          id="question-text"
+          className="font-display text-[1.6rem] leading-[1.15] font-medium text-balance sm:text-4xl lg:text-[2.4rem]"
+        >
+          {question}
+        </h2>
+      </div>
 
       {/* The cards are dealt one after another, all down within a second. */}
       <ul className="grid gap-2 sm:grid-cols-2 sm:gap-3">
