@@ -62,7 +62,8 @@ let gameCount = 0;
 /** Where the last right answer was shown, across games, so it never repeats in a row. */
 let lastCorrectPosition = -1;
 
-function wait(ms: number, signal: AbortSignal): Promise<void> {
+/** Waits, or stops early (rejecting) when `signal` is aborted. */
+export function wait(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
     if (signal.aborted) return reject(signal.reason);
     const timer = setTimeout(() => {

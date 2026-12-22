@@ -3,8 +3,9 @@
 import dynamic from "next/dynamic";
 import { useEffect, useReducer, useRef } from "react";
 import type { Film } from "@/data/films";
-import { loadQuestions, type Question } from "@/lib/trivia";
+import { loadQuestions, wait, type Question } from "@/lib/trivia";
 import type { AnswerState } from "./AnswerButton";
+import { ErrorState } from "./ErrorState";
 import { GalleryBoundary } from "./GalleryBoundary";
 import { IntroScreen } from "./IntroScreen";
 import { LoadingState } from "./LoadingState";
@@ -13,10 +14,12 @@ import { ResultScreen } from "./ResultScreen";
 import { ScoreBoard } from "./ScoreBoard";
 
 /** One status at a time, so two screens can never show together. */
-type Status = "intro" | "loading" | "failed" | "playing" | "finished";
+type Status = "intro" | "loading" | "error" | "playing" | "finished";
 
 type GameState = {
   status: Status;
+  /** While loading: true when waiting to try again after "too many requests". */
+  lineBusy: boolean;
   questions: Question[];
   index: number;
   /** Shown position of the picked answer. */
@@ -26,13 +29,15 @@ type GameState = {
 
 type GameAction =
   | { type: "load" }
+  | { type: "lineBusy" }
   | { type: "loaded"; questions: Question[] }
-  | { type: "failed" }
+  | { type: "error" }
   | { type: "answer"; option: number }
   | { type: "next" };
 
 const initialState: GameState = {
   status: "intro",
+  lineBusy: false,
   questions: [],
   index: 0,
   selected: null,
@@ -42,12 +47,14 @@ const initialState: GameState = {
 function reducer(state: GameState, action: GameAction): GameState {
   switch (action.type) {
     case "load":
-      // Old questions are dropped at once, never shown behind the next load.
+      // A new game from zero. Old questions are dropped at once, never shown behind the loading screen.
       return { ...initialState, status: "loading" };
+    case "lineBusy":
+      return state.status === "loading" ? { ...state, lineBusy: true } : state;
     case "loaded":
       return { ...initialState, status: "playing", questions: action.questions };
-    case "failed":
-      return { ...initialState, status: "failed" };
+    case "error":
+      return { ...initialState, status: "error" };
     case "answer": {
       // Ignore everything after the first click on a question, so it can never score twice.
       if (state.status !== "playing" || state.selected !== null) return state;
@@ -67,6 +74,16 @@ function reducer(state: GameState, action: GameAction): GameState {
   }
 }
 
+/** After "too many requests": wait this long, then try again by itself, up to this many times. */
+const BUSY_RETRY_MS = 6000;
+const BUSY_RETRIES = 3;
+
+const MESSAGES = {
+  loading: "Preparing your mission...",
+  lineBusy: "The line is busy. Trying again in a few seconds...",
+  error: "We lost contact with headquarters. Check your connection and try again.",
+};
+
 // The 3D wall is loaded in the browser only, so the quiz never waits on it or breaks with it.
 const PosterGallery3D = dynamic(() => import("./PosterGallery3D"), { ssr: false });
 
@@ -79,29 +96,39 @@ export function TriviaGame({ films }: TriviaGameProps) {
   const [state, dispatch] = useReducer(reducer, initialState);
   const request = useRef<AbortController | null>(null);
 
-  // Stop any request still running when the player leaves the page.
-  useEffect(() => () => request.current?.abort(), []);
+  // Stop any request or waiting retry when the player leaves the page.
+  useEffect(() => {
+    const stop = () => request.current?.abort();
+    window.addEventListener("pagehide", stop);
+    return () => {
+      window.removeEventListener("pagehide", stop);
+      stop();
+    };
+  }, []);
 
   const { status, questions } = state;
-
-  /** Read out by screen readers whenever the game moves between loading, error and empty. */
-  const announcement =
-    status === "loading"
-      ? "Preparing your mission..."
-      : status === "failed"
-        ? "The questions could not be loaded."
-        : "";
   const question = questions[state.index] ?? null;
   const total = questions.length || 5;
   const started = status !== "intro";
   const answered = state.selected !== null;
+  const requestRunning = status === "loading";
 
   // The wall only learns the film once the question is answered, so it can never give the answer away.
   const focusFilmId = status === "playing" && answered ? (question?.filmId ?? null) : null;
 
+  /** Read out by screen readers whenever the game moves between loading, error and empty. */
+  const announcement =
+    status === "loading"
+      ? state.lineBusy
+        ? MESSAGES.lineBusy
+        : MESSAGES.loading
+      : status === "error"
+        ? MESSAGES.error
+        : "";
+
   /**
-   * Starts a game: one questions request per press. It runs from the click itself,
-   * not from an effect, so React Strict Mode cannot send it twice.
+   * Starts a game from zero: one questions request per press. It runs from the click
+   * itself, not from an effect, so React Strict Mode cannot send it twice.
    */
   const start = async () => {
     if (request.current) return;
@@ -109,11 +136,24 @@ export function TriviaGame({ films }: TriviaGameProps) {
     request.current = controller;
     dispatch({ type: "load" });
     try {
-      const result = await loadQuestions(controller.signal);
-      if (result.kind === "ok") dispatch({ type: "loaded", questions: result.questions });
-      else dispatch({ type: "failed" });
+      for (let retry = 0; ; retry++) {
+        const result = await loadQuestions(controller.signal);
+        if (result.kind === "ok") {
+          dispatch({ type: "loaded", questions: result.questions });
+          return;
+        }
+        if (result.kind === "busy" && retry < BUSY_RETRIES) {
+          // Too many requests is not an error yet: stay on loading and try again by itself.
+          dispatch({ type: "lineBusy" });
+          await wait(BUSY_RETRY_MS, controller.signal);
+          continue;
+        }
+        dispatch({ type: "error" });
+        return;
+      }
     } catch {
-      // Cancelled because the page is closing: nothing to show.
+      // Cancelled because the player left. If the page is shown again, offer Try again.
+      dispatch({ type: "error" });
     } finally {
       if (request.current === controller) request.current = null;
     }
@@ -160,16 +200,11 @@ export function TriviaGame({ films }: TriviaGameProps) {
               Licence to Quiz
             </h1>
 
-            {status === "loading" && <LoadingState message="Preparing your mission..." />}
-
-            {status === "failed" && (
-              <p className="text-ivory/80">
-                The questions could not be loaded.{" "}
-                <button type="button" onClick={start} className="cursor-pointer text-gold underline">
-                  Try again
-                </button>
-              </p>
+            {status === "loading" && (
+              <LoadingState message={state.lineBusy ? MESSAGES.lineBusy : MESSAGES.loading} />
             )}
+
+            {status === "error" && <ErrorState onRetry={start} disabled={requestRunning} />}
 
             {(status === "playing" || status === "finished") && question && (
               <ScoreBoard
