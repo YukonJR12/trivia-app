@@ -1,9 +1,17 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useEffect, useReducer, useRef } from "react";
+import { useEffect, useReducer, useRef, useState } from "react";
 import type { Film } from "@/data/films";
-import { loadQuestions, wait, type Question } from "@/lib/trivia";
+import {
+  DEFAULT_SETTINGS,
+  FALLBACK_CATEGORIES,
+  loadCategories,
+  loadQuestions,
+  wait,
+  type GameSettings,
+  type Question,
+} from "@/lib/trivia";
 import type { AnswerState } from "./AnswerButton";
 import { EmptyState } from "./EmptyState";
 import { ErrorState } from "./ErrorState";
@@ -35,7 +43,8 @@ type GameAction =
   | { type: "error" }
   | { type: "empty" }
   | { type: "answer"; option: number }
-  | { type: "next" };
+  | { type: "next" }
+  | { type: "changeMission" };
 
 const initialState: GameState = {
   status: "intro",
@@ -70,6 +79,8 @@ function reducer(state: GameState, action: GameAction): GameState {
         score: isCorrect ? state.score + 1 : state.score,
       };
     }
+    case "changeMission":
+      return initialState;
     case "next": {
       if (state.status !== "playing" || state.selected === null) return state;
       if (state.index + 1 >= state.questions.length) return { ...state, status: "finished" };
@@ -100,6 +111,17 @@ type TriviaGameProps = {
 export function TriviaGame({ films }: TriviaGameProps) {
   const [state, dispatch] = useReducer(reducer, initialState);
   const request = useRef<AbortController | null>(null);
+  const [settings, setSettings] = useState<GameSettings>(DEFAULT_SETTINGS);
+  const [categories, setCategories] = useState(FALLBACK_CATEGORIES);
+
+  // The category list is fetched once per visit; the built-in copy shows until then.
+  useEffect(() => {
+    let alive = true;
+    loadCategories().then((list) => alive && setCategories(list));
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   // Stop any request or waiting retry when the player leaves the page.
   useEffect(() => {
@@ -134,17 +156,17 @@ export function TriviaGame({ films }: TriviaGameProps) {
           : "";
 
   /**
-   * Starts a game from zero: one questions request per press. It runs from the click
+   * Starts a game from zero with the chosen settings (Play again keeps them): one questions request per press. It runs from the click
    * itself, not from an effect, so React Strict Mode cannot send it twice.
    */
-  const start = async () => {
+  const start = async (chosen: GameSettings = settings) => {
     if (request.current) return;
     const controller = new AbortController();
     request.current = controller;
     dispatch({ type: "load" });
     try {
       for (let retry = 0; ; retry++) {
-        const result = await loadQuestions(controller.signal);
+        const result = await loadQuestions(chosen, controller.signal);
         if (result.kind === "ok") {
           dispatch({ type: "loaded", questions: result.questions });
           return;
@@ -194,7 +216,12 @@ export function TriviaGame({ films }: TriviaGameProps) {
       </div>
 
       {!started ? (
-        <IntroScreen onAccept={start} />
+        <IntroScreen
+          categories={categories}
+          settings={settings}
+          onChange={setSettings}
+          onAccept={() => start()}
+        />
       ) : (
         <main className="pointer-events-none relative z-10 flex flex-1 flex-col pt-[24svh] lg:w-1/2 lg:pt-0">
           <div className="pointer-events-auto flex flex-1 flex-col gap-4 px-5 pt-4 pb-6 sm:gap-6 sm:px-10 sm:pt-8 lg:justify-center lg:px-[6vw] lg:py-10">
@@ -211,9 +238,9 @@ export function TriviaGame({ films }: TriviaGameProps) {
               <LoadingState message={state.lineBusy ? MESSAGES.lineBusy : MESSAGES.loading} />
             )}
 
-            {status === "error" && <ErrorState onRetry={start} disabled={requestRunning} />}
+            {status === "error" && <ErrorState onRetry={() => start()} disabled={requestRunning} />}
 
-            {status === "empty" && <EmptyState onRetry={start} disabled={requestRunning} />}
+            {status === "empty" && <EmptyState onRetry={() => start()} disabled={requestRunning} />}
 
             {(status === "playing" || status === "finished") && question && (
               <ScoreBoard
@@ -224,7 +251,12 @@ export function TriviaGame({ films }: TriviaGameProps) {
             )}
 
             {status === "finished" && (
-              <ResultScreen score={state.score} total={total} onPlayAgain={start} />
+              <ResultScreen
+                score={state.score}
+                total={total}
+                onPlayAgain={() => start()}
+                onChangeMission={() => dispatch({ type: "changeMission" })}
+              />
             )}
 
             {status === "playing" && question && (

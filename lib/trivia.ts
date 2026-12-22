@@ -9,6 +9,48 @@ const API = "https://opentdb.com";
 /** Gap kept between two questions requests. */
 const SPACING_MS = 5000;
 
+export type Difficulty = "easy" | "medium" | "hard";
+export const DIFFICULTIES: Difficulty[] = ["easy", "medium", "hard"];
+
+export type Category = { id: number; name: string };
+
+/** What the player picks on the start screen. */
+export type GameSettings = {
+  category: number;
+  difficulty: Difficulty;
+  amount: number;
+};
+
+export const DEFAULT_SETTINGS: GameSettings = { category: 11, difficulty: "medium", amount: 5 };
+
+/** The service's 24 categories, kept here in case the live list cannot be fetched. */
+export const FALLBACK_CATEGORIES: Category[] = [
+  { id: 9, name: "General Knowledge" },
+  { id: 10, name: "Entertainment: Books" },
+  { id: 11, name: "Entertainment: Film" },
+  { id: 12, name: "Entertainment: Music" },
+  { id: 13, name: "Entertainment: Musicals & Theatres" },
+  { id: 14, name: "Entertainment: Television" },
+  { id: 15, name: "Entertainment: Video Games" },
+  { id: 16, name: "Entertainment: Board Games" },
+  { id: 17, name: "Science & Nature" },
+  { id: 18, name: "Science: Computers" },
+  { id: 19, name: "Science: Mathematics" },
+  { id: 20, name: "Mythology" },
+  { id: 21, name: "Sports" },
+  { id: 22, name: "Geography" },
+  { id: 23, name: "History" },
+  { id: 24, name: "Politics" },
+  { id: 25, name: "Art" },
+  { id: 26, name: "Celebrities" },
+  { id: 27, name: "Animals" },
+  { id: 28, name: "Vehicles" },
+  { id: 29, name: "Entertainment: Comics" },
+  { id: 30, name: "Science: Gadgets" },
+  { id: 31, name: "Entertainment: Japanese Anime & Manga" },
+  { id: 32, name: "Entertainment: Cartoon & Animations" },
+];
+
 /** The question shape the components use. */
 export type Question = {
   id: string;
@@ -119,13 +161,14 @@ async function resetToken(signal: AbortSignal): Promise<void> {
   if (data.response_code !== 0) token = null;
 }
 
-async function requestQuestions(amount: number, category: number, signal: AbortSignal) {
+async function requestQuestions(settings: GameSettings, signal: AbortSignal) {
   const t = await sessionToken(signal);
   const gap = lastQuestionsRequestAt + SPACING_MS - Date.now();
   if (gap > 0) await wait(gap, signal);
   lastQuestionsRequestAt = Date.now();
   const url =
-    `${API}/api.php?amount=${amount}&category=${category}&type=multiple` +
+    `${API}/api.php?amount=${settings.amount}&category=${settings.category}` +
+    `&difficulty=${settings.difficulty}&type=multiple` +
     `&token=${encodeURIComponent(t)}`;
   return getJson<OtdbResponse>(url, signal);
 }
@@ -221,10 +264,13 @@ function isValid(data: unknown): data is OtdbResponse {
  * most two more to replace a missing or used-up token.
  * Throws only when `signal` is aborted (the player left).
  */
-export async function loadQuestions(signal: AbortSignal): Promise<LoadResult> {
+export async function loadQuestions(
+  settings: GameSettings,
+  signal: AbortSignal,
+): Promise<LoadResult> {
   try {
     for (let attempt = 0; attempt < 3; attempt++) {
-      const data = await requestQuestions(5, 11, signal);
+      const data = await requestQuestions(settings, signal);
       if (!isValid(data)) return { kind: "error" };
       switch (data.response_code) {
         case 0:
@@ -250,4 +296,22 @@ export async function loadQuestions(signal: AbortSignal): Promise<LoadResult> {
     if (signal.aborted) throw error;
     return error instanceof BusyError ? { kind: "busy" } : { kind: "error" };
   }
+}
+
+let categoriesRequest: Promise<Category[]> | null = null;
+
+/** The live category list, fetched once per visit. Falls back to the built-in copy. */
+export function loadCategories(): Promise<Category[]> {
+  categoriesRequest ??= getJson<{ trivia_categories?: Category[] }>(
+    `${API}/api_category.php`,
+    new AbortController().signal,
+  )
+    .then((data) => {
+      const list = (data.trivia_categories ?? [])
+        .filter((c) => typeof c.id === "number" && typeof c.name === "string")
+        .map((c) => ({ id: c.id, name: decodeHtml(c.name) }));
+      return list.length > 0 ? list : FALLBACK_CATEGORIES;
+    })
+    .catch(() => FALLBACK_CATEGORIES);
+  return categoriesRequest;
 }

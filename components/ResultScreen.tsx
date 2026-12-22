@@ -2,6 +2,8 @@ type ResultScreenProps = {
   score: number;
   total: number;
   onPlayAgain: () => void;
+  /** Back to the start screen to pick another category or difficulty. */
+  onChangeMission: () => void;
 };
 
 function rank(score: number): string {
@@ -11,7 +13,7 @@ function rank(score: number): string {
   return "Desk duty";
 }
 
-export function ResultScreen({ score, total, onPlayAgain }: ResultScreenProps) {
+export function ResultScreen({ score, total, onPlayAgain, onChangeMission }: ResultScreenProps) {
   return (
     <section aria-labelledby="result-heading" className="rise flex flex-col items-start gap-5 sm:gap-7">
       <p className="font-label text-xs tracking-[0.25em] text-ivory/80 uppercase sm:text-sm">Debrief</p>
@@ -31,14 +33,23 @@ export function ResultScreen({ score, total, onPlayAgain }: ResultScreenProps) {
           {rank(score)}
         </p>
       </div>
-      <button
-        type="button"
-        autoFocus
-        onClick={onPlayAgain}
-        className="mt-2 cursor-pointer bg-gold px-7 py-3.5 text-sm font-semibold tracking-[0.2em] text-ink uppercase transition-colors duration-500 ease-confident hover:bg-ivory focus-visible:outline-2 focus-visible:outline-offset-3 focus-visible:outline-ivory"
-      >
-        Play again
-      </button>
+      <div className="mt-2 flex flex-wrap gap-3">
+        <button
+          type="button"
+          autoFocus
+          onClick={onPlayAgain}
+          className="cursor-pointer bg-gold px-7 py-3.5 text-sm font-semibold tracking-[0.2em] text-ink uppercase transition-colors duration-500 ease-confident hover:bg-ivory focus-visible:outline-2 focus-visible:outline-offset-3 focus-visible:outline-ivory"
+        >
+          Play again
+        </button>
+        <button
+          type="button"
+          onClick={onChangeMission}
+          className="cursor-pointer border border-gold px-7 py-3.5 text-sm font-semibold tracking-[0.2em] text-ivory uppercase transition-colors duration-500 ease-confident hover:bg-gold hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-3 focus-visible:outline-ivory"
+        >
+          Change mission
+        </button>
+      </div>
     </section>
   );
 }
