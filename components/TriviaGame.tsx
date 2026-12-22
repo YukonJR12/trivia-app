@@ -4,13 +4,17 @@ import dynamic from "next/dynamic";
 import { useEffect, useReducer, useRef, useState } from "react";
 import type { Film } from "@/data/films";
 import {
+  AMOUNTS,
   DEFAULT_SETTINGS,
+  DIFFICULTIES,
   FALLBACK_CATEGORIES,
   loadCategories,
+  loadCounts,
   loadQuestions,
   wait,
   type GameSettings,
   type Question,
+  type QuestionCounts,
 } from "@/lib/trivia";
 import type { AnswerState } from "./AnswerButton";
 import { EmptyState } from "./EmptyState";
@@ -18,12 +22,16 @@ import { ErrorState } from "./ErrorState";
 import { GalleryBoundary } from "./GalleryBoundary";
 import { IntroScreen } from "./IntroScreen";
 import { LoadingState } from "./LoadingState";
+import { NotEnoughState, type MissionOption } from "./NotEnoughState";
 import { QuestionCard } from "./QuestionCard";
 import { ResultScreen } from "./ResultScreen";
 import { ScoreBoard } from "./ScoreBoard";
 
 /** One status at a time, so two screens can never show together. */
-type Status = "intro" | "loading" | "error" | "empty" | "playing" | "finished";
+type Status = "intro" | "loading" | "error" | "empty" | "short" | "playing" | "finished";
+
+/** What was asked for when there were not enough questions, and the counts that guide the options. */
+type Shortfall = { asked: GameSettings; counts: QuestionCounts | null };
 
 type GameState = {
   status: Status;
@@ -34,6 +42,8 @@ type GameState = {
   /** Shown position of the picked answer. */
   selected: number | null;
   score: number;
+  /** Set only while status is "short". */
+  shortfall: Shortfall | null;
 };
 
 type GameAction =
@@ -42,6 +52,7 @@ type GameAction =
   | { type: "loaded"; questions: Question[] }
   | { type: "error" }
   | { type: "empty" }
+  | { type: "short"; shortfall: Shortfall }
   | { type: "answer"; option: number }
   | { type: "next" }
   | { type: "changeMission" };
@@ -53,6 +64,7 @@ const initialState: GameState = {
   index: 0,
   selected: null,
   score: 0,
+  shortfall: null,
 };
 
 function reducer(state: GameState, action: GameAction): GameState {
@@ -68,6 +80,8 @@ function reducer(state: GameState, action: GameAction): GameState {
       return { ...initialState, status: "error" };
     case "empty":
       return { ...initialState, status: "empty" };
+    case "short":
+      return { ...initialState, status: "short", shortfall: action.shortfall };
     case "answer": {
       // Ignore everything after the first click on a question, so it can never score twice.
       if (state.status !== "playing" || state.selected !== null) return state;
@@ -99,6 +113,34 @@ const MESSAGES = {
   error: "We lost contact with headquarters. Check your connection and try again.",
   empty: "No questions came back for this mission.",
 };
+
+const DIFFICULTY_WORDS = { easy: "easy", medium: "medium", hard: "hard" } as const;
+
+/** "Not enough hard questions in Science: Gadgets for a 15-question mission." The hyphen never breaks. */
+function shortfallMessage(asked: GameSettings, categoryName: string): string {
+  return `Not enough ${DIFFICULTY_WORDS[asked.difficulty]} questions in ${categoryName} for a ${asked.amount}\u2011question mission.`;
+}
+
+/**
+ * Other missions that look possible: the same length at another difficulty, or a shorter
+ * game at the same difficulty. Counts are only a guide; without them, only shorter games are offered.
+ */
+function possibleMissions({ asked, counts }: Shortfall): GameSettings[] {
+  const options: GameSettings[] = [];
+  if (counts) {
+    for (const difficulty of DIFFICULTIES) {
+      if (difficulty !== asked.difficulty && counts[difficulty] >= asked.amount) {
+        options.push({ ...asked, difficulty });
+      }
+    }
+  }
+  for (const amount of [...AMOUNTS].reverse()) {
+    if (amount < asked.amount && (!counts || counts[asked.difficulty] >= amount)) {
+      options.push({ ...asked, amount });
+    }
+  }
+  return options;
+}
 
 // The 3D wall is loaded in the browser only, so the quiz never waits on it or breaks with it.
 const PosterGallery3D = dynamic(() => import("./PosterGallery3D"), { ssr: false });
@@ -143,7 +185,13 @@ export function TriviaGame({ films }: TriviaGameProps) {
   // The wall only learns the film once the question is answered, so it can never give the answer away.
   const focusFilmId = status === "playing" && answered ? (question?.filmId ?? null) : null;
 
-  /** Read out by screen readers whenever the game moves between loading, error and empty. */
+  const categoryName = (id: number) => categories.find((c) => c.id === id)?.name ?? "this category";
+  const shortfallText =
+    status === "short" && state.shortfall
+      ? shortfallMessage(state.shortfall.asked, categoryName(state.shortfall.asked.category))
+      : "";
+
+  /** Read out by screen readers whenever the game moves between loading, error, empty and not enough. */
   const announcement =
     status === "loading"
       ? state.lineBusy
@@ -153,11 +201,12 @@ export function TriviaGame({ films }: TriviaGameProps) {
         ? MESSAGES.error
         : status === "empty"
           ? MESSAGES.empty
-          : "";
+          : shortfallText;
 
   /**
-   * Starts a game from zero with the chosen settings (Play again keeps them): one questions request per press. It runs from the click
-   * itself, not from an effect, so React Strict Mode cannot send it twice.
+   * Starts a game from zero with the chosen settings (Play again keeps them): one questions
+   * request per press. It runs from the click itself, not from an effect, so React Strict Mode
+   * cannot send it twice.
    */
   const start = async (chosen: GameSettings = settings) => {
     if (request.current) return;
@@ -177,6 +226,13 @@ export function TriviaGame({ films }: TriviaGameProps) {
           await wait(BUSY_RETRY_MS, controller.signal);
           continue;
         }
+        if (result.kind === "short") {
+          // Code 1 is the final word. The counts only guide which other missions to offer.
+          const counts = await loadCounts(chosen.category);
+          if (controller.signal.aborted) throw controller.signal.reason;
+          dispatch({ type: "short", shortfall: { asked: chosen, counts } });
+          return;
+        }
         dispatch({ type: result.kind === "empty" ? "empty" : "error" });
         return;
       }
@@ -187,6 +243,19 @@ export function TriviaGame({ films }: TriviaGameProps) {
       if (request.current === controller) request.current = null;
     }
   };
+
+  /** A mission the player picked on the not-enough screen: it becomes their choice for Play again too. */
+  const startInstead = (next: GameSettings) => {
+    setSettings(next);
+    start(next);
+  };
+
+  const missionOptions: MissionOption[] = state.shortfall
+    ? possibleMissions(state.shortfall).map((next) => ({
+        label: `Play ${next.amount} ${DIFFICULTY_WORDS[next.difficulty]} questions`,
+        onSelect: () => startInstead(next),
+      }))
+    : [];
 
   const optionState = (optionIndex: number): AnswerState => {
     if (!question || !answered) return "idle";
@@ -241,6 +310,15 @@ export function TriviaGame({ films }: TriviaGameProps) {
             {status === "error" && <ErrorState onRetry={() => start()} disabled={requestRunning} />}
 
             {status === "empty" && <EmptyState onRetry={() => start()} disabled={requestRunning} />}
+
+            {status === "short" && (
+              <NotEnoughState
+                message={shortfallText}
+                options={missionOptions}
+                onChangeMission={() => dispatch({ type: "changeMission" })}
+                disabled={requestRunning}
+              />
+            )}
 
             {(status === "playing" || status === "finished") && question && (
               <ScoreBoard

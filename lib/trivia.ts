@@ -6,8 +6,8 @@
 import { films } from "@/data/films";
 
 const API = "https://opentdb.com";
-/** Gap kept between two questions requests. */
-const SPACING_MS = 5000;
+/** Gap kept between two questions requests: the service allows one per 5 seconds, plus a margin. */
+const SPACING_MS = 5500;
 
 export type Difficulty = "easy" | "medium" | "hard";
 export const DIFFICULTIES: Difficulty[] = ["easy", "medium", "hard"];
@@ -89,13 +89,18 @@ type TokenResponse = { response_code: number; token?: string };
 
 /**
  * ok: questions to play. busy: too many requests, worth trying again shortly.
- * empty: the service has no questions for this request. error: anything else that went wrong.
+ * short: not enough questions for this category, difficulty and length (code 1).
+ * empty: a successful reply with no questions. error: anything else that went wrong.
  */
 export type LoadResult =
   | { kind: "ok"; questions: Question[] }
   | { kind: "busy" }
+  | { kind: "short" }
   | { kind: "empty" }
   | { kind: "error" };
+
+/** Questions per difficulty in a category. They include True/False ones, so they are only a guide. */
+export type QuestionCounts = Record<Difficulty, number>;
 
 /** How long one request may take before it counts as failed. */
 const TIMEOUT_MS = 10_000;
@@ -105,6 +110,12 @@ class BusyError extends Error {}
 
 let token: string | null = null;
 let tokenRequest: Promise<string> | null = null;
+/**
+ * Whether the token has served any questions since it was made or reset. A token that has
+ * served none and still answers "used every question" (code 4) means there are simply not
+ * enough questions for that request.
+ */
+let tokenServed = false;
 let lastQuestionsRequestAt = 0;
 let gameCount = 0;
 /** Where the last right answer was shown, across games, so it never repeats in a row. */
@@ -150,6 +161,7 @@ function sessionToken(signal: AbortSignal): Promise<string> {
     .then((data) => {
       if (data.response_code !== 0 || !data.token) throw new Error("No token");
       token = data.token;
+      tokenServed = false;
       return data.token;
     })
     .finally(() => {
@@ -165,6 +177,7 @@ async function resetToken(signal: AbortSignal): Promise<void> {
     signal,
   );
   if (data.response_code !== 0) token = null;
+  tokenServed = false;
 }
 
 async function requestQuestions(settings: GameSettings, signal: AbortSignal) {
@@ -282,15 +295,18 @@ export async function loadQuestions(
       if (!isValid(data)) return { kind: "error" };
       switch (data.response_code) {
         case 0:
-          return data.results.length > 0
-            ? { kind: "ok", questions: toQuestions(data.results) }
-            : { kind: "empty" };
+          if (data.results.length === 0) return { kind: "empty" };
+          tokenServed = true;
+          return { kind: "ok", questions: toQuestions(data.results) };
         case 1:
-          return { kind: "empty" };
+          return { kind: "short" };
         case 3:
           token = null;
           continue;
         case 4:
+          // With a token, the service answers 4 rather than 1 when the request asks for more
+          // questions than it has. On a token that has served nothing, that is all it can mean.
+          if (!tokenServed) return { kind: "short" };
           await resetToken(signal);
           continue;
         case 5:
@@ -322,4 +338,39 @@ export function loadCategories(): Promise<Category[]> {
     })
     .catch(() => FALLBACK_CATEGORIES);
   return categoriesRequest;
+}
+
+const countsByCategory = new Map<number, Promise<QuestionCounts | null>>();
+
+type CountResponse = {
+  category_question_count?: {
+    total_easy_question_count?: number;
+    total_medium_question_count?: number;
+    total_hard_question_count?: number;
+  };
+};
+
+/** How many questions a category has per difficulty, fetched once per category per visit. Null if unknown. */
+export function loadCounts(category: number): Promise<QuestionCounts | null> {
+  let request = countsByCategory.get(category);
+  if (!request) {
+    request = getJson<CountResponse>(`${API}/api_count.php?category=${category}`, new AbortController().signal)
+      .then((data) => {
+        const c = data.category_question_count;
+        if (!c) return null;
+        const counts = {
+          easy: Number(c.total_easy_question_count),
+          medium: Number(c.total_medium_question_count),
+          hard: Number(c.total_hard_question_count),
+        };
+        return Object.values(counts).every(Number.isFinite) ? counts : null;
+      })
+      .catch(() => {
+        // Forget the failure so a later visit to this screen can ask again.
+        countsByCategory.delete(category);
+        return null;
+      });
+    countsByCategory.set(category, request);
+  }
+  return request;
 }
