@@ -219,3 +219,29 @@ body {
     animation: none !important;
   }
 }
+
+/* ---------- Loading: a chip turning slowly ---------- */
+
+.loading-chip {
+  display: block;
+  width: 3rem;
+  height: 3rem;
+  border-radius: 9999px;
+  border: 2px dashed #c8a662;
+  box-shadow:
+    0 0 0 4px #0a0a0b,
+    0 0 0 5px rgb(200 166 98 / 0.45);
+  animation: chip-turn 2.4s linear infinite;
+}
+@keyframes chip-turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  /* Still and clearly drawn instead of turning. */
+  .loading-chip {
+    animation: none !important;
+    border-style: solid;
+  }
+}

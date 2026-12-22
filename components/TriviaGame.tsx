@@ -7,6 +7,7 @@ import { loadQuestions, type Question } from "@/lib/trivia";
 import type { AnswerState } from "./AnswerButton";
 import { GalleryBoundary } from "./GalleryBoundary";
 import { IntroScreen } from "./IntroScreen";
+import { LoadingState } from "./LoadingState";
 import { QuestionCard } from "./QuestionCard";
 import { ResultScreen } from "./ResultScreen";
 import { ScoreBoard } from "./ScoreBoard";
@@ -82,6 +83,14 @@ export function TriviaGame({ films }: TriviaGameProps) {
   useEffect(() => () => request.current?.abort(), []);
 
   const { status, questions } = state;
+
+  /** Read out by screen readers whenever the game moves between loading, error and empty. */
+  const announcement =
+    status === "loading"
+      ? "Preparing your mission..."
+      : status === "failed"
+        ? "The questions could not be loaded."
+        : "";
   const question = questions[state.index] ?? null;
   const total = questions.length || 5;
   const started = status !== "intro";
@@ -142,12 +151,16 @@ export function TriviaGame({ films }: TriviaGameProps) {
       ) : (
         <main className="pointer-events-none relative z-10 flex flex-1 flex-col pt-[24svh] lg:w-1/2 lg:pt-0">
           <div className="pointer-events-auto flex flex-1 flex-col gap-4 px-5 pt-4 pb-6 sm:gap-6 sm:px-10 sm:pt-8 lg:justify-center lg:px-[6vw] lg:py-10">
+            <p role="status" aria-live="polite" className="sr-only">
+              {announcement}
+            </p>
+
             <h1 className="flex items-center gap-3 font-display text-lg text-gold italic sm:text-xl">
               <span aria-hidden="true" className="block h-2 w-2 rotate-45 bg-red" />
               Licence to Quiz
             </h1>
 
-            {status === "loading" && <p className="text-ivory/80">Loading questions…</p>}
+            {status === "loading" && <LoadingState message="Preparing your mission..." />}
 
             {status === "failed" && (
               <p className="text-ivory/80">

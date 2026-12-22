@@ -39,7 +39,21 @@ type OtdbResponse = {
 
 type TokenResponse = { response_code: number; token?: string };
 
-export type LoadResult = { kind: "ok"; questions: Question[] } | { kind: "failed" };
+/**
+ * ok: questions to play. busy: too many requests, worth trying again shortly.
+ * empty: the service has no questions for this request. error: anything else that went wrong.
+ */
+export type LoadResult =
+  | { kind: "ok"; questions: Question[] }
+  | { kind: "busy" }
+  | { kind: "empty" }
+  | { kind: "error" };
+
+/** How long one request may take before it counts as failed. */
+const TIMEOUT_MS = 10_000;
+
+/** Too many requests (HTTP 429). */
+class BusyError extends Error {}
 
 let token: string | null = null;
 let tokenRequest: Promise<string> | null = null;
@@ -63,10 +77,21 @@ function wait(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 
+/** Fetches JSON, giving up after 10 seconds. Throws BusyError on HTTP 429. */
 async function getJson<T>(url: string, signal: AbortSignal): Promise<T> {
-  const res = await fetch(url, { signal, cache: "no-store" });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  return (await res.json()) as T;
+  const limit = new AbortController();
+  const timer = setTimeout(() => limit.abort(new Error("Timed out")), TIMEOUT_MS);
+  const forward = () => limit.abort(signal.reason);
+  signal.addEventListener("abort", forward, { once: true });
+  try {
+    const res = await fetch(url, { signal: limit.signal, cache: "no-store" });
+    if (res.status === 429) throw new BusyError();
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return (await res.json()) as T;
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener("abort", forward);
+  }
 }
 
 /** One session token per visit, so a visit never sees the same question twice. */
@@ -190,29 +215,38 @@ function isValid(data: unknown): data is OtdbResponse {
   );
 }
 
-/** Fetches a fresh set of questions for one game. */
+/**
+ * Fetches a fresh set of questions for one game: one questions request, plus at
+ * most two more to replace a missing or used-up token.
+ * Throws only when `signal` is aborted (the player left).
+ */
 export async function loadQuestions(signal: AbortSignal): Promise<LoadResult> {
   try {
-    // A missing or used-up token is fixed and asked again, at most twice.
     for (let attempt = 0; attempt < 3; attempt++) {
       const data = await requestQuestions(5, 11, signal);
-      if (!isValid(data)) return { kind: "failed" };
-      if (data.response_code === 0 && data.results.length > 0) {
-        return { kind: "ok", questions: toQuestions(data.results) };
+      if (!isValid(data)) return { kind: "error" };
+      switch (data.response_code) {
+        case 0:
+          return data.results.length > 0
+            ? { kind: "ok", questions: toQuestions(data.results) }
+            : { kind: "empty" };
+        case 1:
+          return { kind: "empty" };
+        case 3:
+          token = null;
+          continue;
+        case 4:
+          await resetToken(signal);
+          continue;
+        case 5:
+          return { kind: "busy" };
+        default:
+          return { kind: "error" };
       }
-      if (data.response_code === 3) {
-        token = null;
-        continue;
-      }
-      if (data.response_code === 4) {
-        await resetToken(signal);
-        continue;
-      }
-      return { kind: "failed" };
     }
-    return { kind: "failed" };
+    return { kind: "error" };
   } catch (error) {
     if (signal.aborted) throw error;
-    return { kind: "failed" };
+    return error instanceof BusyError ? { kind: "busy" } : { kind: "error" };
   }
 }
