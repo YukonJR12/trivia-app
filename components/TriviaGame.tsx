@@ -5,6 +5,7 @@ import { useEffect, useReducer, useRef } from "react";
 import type { Film } from "@/data/films";
 import { loadQuestions, wait, type Question } from "@/lib/trivia";
 import type { AnswerState } from "./AnswerButton";
+import { EmptyState } from "./EmptyState";
 import { ErrorState } from "./ErrorState";
 import { GalleryBoundary } from "./GalleryBoundary";
 import { IntroScreen } from "./IntroScreen";
@@ -14,7 +15,7 @@ import { ResultScreen } from "./ResultScreen";
 import { ScoreBoard } from "./ScoreBoard";
 
 /** One status at a time, so two screens can never show together. */
-type Status = "intro" | "loading" | "error" | "playing" | "finished";
+type Status = "intro" | "loading" | "error" | "empty" | "playing" | "finished";
 
 type GameState = {
   status: Status;
@@ -32,6 +33,7 @@ type GameAction =
   | { type: "lineBusy" }
   | { type: "loaded"; questions: Question[] }
   | { type: "error" }
+  | { type: "empty" }
   | { type: "answer"; option: number }
   | { type: "next" };
 
@@ -55,6 +57,8 @@ function reducer(state: GameState, action: GameAction): GameState {
       return { ...initialState, status: "playing", questions: action.questions };
     case "error":
       return { ...initialState, status: "error" };
+    case "empty":
+      return { ...initialState, status: "empty" };
     case "answer": {
       // Ignore everything after the first click on a question, so it can never score twice.
       if (state.status !== "playing" || state.selected !== null) return state;
@@ -82,6 +86,7 @@ const MESSAGES = {
   loading: "Preparing your mission...",
   lineBusy: "The line is busy. Trying again in a few seconds...",
   error: "We lost contact with headquarters. Check your connection and try again.",
+  empty: "No questions came back for this mission.",
 };
 
 // The 3D wall is loaded in the browser only, so the quiz never waits on it or breaks with it.
@@ -124,7 +129,9 @@ export function TriviaGame({ films }: TriviaGameProps) {
         : MESSAGES.loading
       : status === "error"
         ? MESSAGES.error
-        : "";
+        : status === "empty"
+          ? MESSAGES.empty
+          : "";
 
   /**
    * Starts a game from zero: one questions request per press. It runs from the click
@@ -148,7 +155,7 @@ export function TriviaGame({ films }: TriviaGameProps) {
           await wait(BUSY_RETRY_MS, controller.signal);
           continue;
         }
-        dispatch({ type: "error" });
+        dispatch({ type: result.kind === "empty" ? "empty" : "error" });
         return;
       }
     } catch {
@@ -205,6 +212,8 @@ export function TriviaGame({ films }: TriviaGameProps) {
             )}
 
             {status === "error" && <ErrorState onRetry={start} disabled={requestRunning} />}
+
+            {status === "empty" && <EmptyState onRetry={start} disabled={requestRunning} />}
 
             {(status === "playing" || status === "finished") && question && (
               <ScoreBoard
