@@ -135,7 +135,7 @@ export function TriviaGame({ films }: TriviaGameProps) {
 
   const { status, questions } = state;
   const question = questions[state.index] ?? null;
-  const total = questions.length || 5;
+  const total = questions.length || settings.amount;
   const started = status !== "intro";
   const answered = state.selected !== null;
   const requestRunning = status === "loading";

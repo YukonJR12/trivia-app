@@ -245,3 +245,12 @@ body {
     border-style: solid;
   }
 }
+
+/* Smaller chips on their own row, so 15 still fit a 375px screen. */
+.chip.chip-sm {
+  width: 1rem;
+  height: 1rem;
+}
+.chip.chip-sm::after {
+  inset: 2px;
+}

@@ -14,6 +14,9 @@ export const DIFFICULTIES: Difficulty[] = ["easy", "medium", "hard"];
 
 export type Category = { id: number; name: string };
 
+/** How many questions a game can have. */
+export const AMOUNTS = [5, 10, 15];
+
 /** What the player picks on the start screen. */
 export type GameSettings = {
   category: number;
